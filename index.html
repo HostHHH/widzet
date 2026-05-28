@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Віджет Валют та Графік</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+    :root {
+        --bg-color: #1e1e1e;
+        --panel-bg: #2d2d2d;
+        --text-color: #f0f0f0;
+        --border-color: #444;
+        --accent-color: #3174f0;
+        --accent-hover: #1e5bca;
+        --eur-color: #f5a623;
+    }
+
+    body {
+        font-family: system-ui, -apple-system, sans-serif;
+        margin: 0;
+        padding: 24px;
+        background-color: var(--bg-color);
+        color: var(--text-color);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 24px;
+    }
+
+    .widget-container {
+        width: 100%;
+        max-width: 600px;
+        background: var(--panel-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        overflow: hidden;
+    }
+
+    .rate-row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        padding: 16px 20px;
+        background: var(--panel-bg);
+    }
+
+    .rate-row:not(:last-child) {
+        border-bottom: 1px solid var(--border-color);
+    }
+
+    .rate-row label {
+        font-weight: 600;
+        font-size: 16px;
+        color: #ddd;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+    }
+
+    .rate-row input {
+        width: 150px;
+        padding: 8px 12px;
+        background: rgba(0, 0, 0, 0.2);
+        border: 1px solid var(--border-color);
+        border-radius: 6px;
+        color: var(--text-color);
+        font-size: 16px;
+        text-align: right;
+        outline: none;
+        transition: border-color 0.2s;
+    }
+
+    .rate-row input:focus {
+        border-color: var(--accent-color);
+    }
+
+    .rate-row input::-webkit-outer-spin-button,
+    .rate-row input::-webkit-inner-spin-button {
+        -webkit-appearance: none;
+        margin: 0;
+    }
+
+    .chart-container {
+        width: 100%;
+        max-width: 600px;
+        background: var(--panel-bg);
+        border: 1px solid var(--border-color);
+        border-radius: 8px;
+        padding: 16px;
+        box-sizing: border-box;
+        height: 350px;
+    }
+</style>
+</head>
+<body>
+
+    <div class="widget-container">
+        <div class="rate-row">
+            <label>🇺🇦 UAH</label>
+            <input type="number" id="uah" min="0" step="0.01" placeholder="0.00">
+        </div>
+        <div class="rate-row">
+            <label>🇺🇸 USD</label>
+            <input type="number" id="usd" min="0" step="0.01" placeholder="0.00">
+        </div>
+        <div class="rate-row">
+            <label>🇪🇺 EUR</label>
+            <input type="number" id="eur" min="0" step="0.01" placeholder="0.00">
+        </div>
+    </div>
+
+    <div class="chart-container">
+        <canvas id="ratesChart"></canvas>
+    </div>
+
+<script>
+    const uahInput = document.getElementById('uah');
+    const usdInput = document.getElementById('usd');
+    const eurInput = document.getElementById('eur');
+    
+    let currentRates = { USD: 0, EUR: 0 };
+
+    async function init() {
+        await fetchCurrentRates();
+        setupEventListeners();
+        await renderChart();
+    }
+
+    async function fetchCurrentRates() {
+        try {
+            const response = await fetch('https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?json');
+            const data = await response.json();
+            currentRates.USD = data.find(item => item.cc === 'USD').rate;
+            currentRates.EUR = data.find(item => item.cc === 'EUR').rate;
+        } catch (error) {
+            console.error('Помилка завантаження поточних курсів:', error);
+        }
+    }
+
+    function syncInputs(changedCurrency) {
+        if (!currentRates.USD || !currentRates.EUR) return;
+
+        let uahBase = 0;
+        const uahVal = parseFloat(uahInput.value) || 0;
+        const usdVal = parseFloat(usdInput.value) || 0;
+        const eurVal = parseFloat(eurInput.value) || 0;
+
+        if (changedCurrency === 'UAH') uahBase = uahVal;
+        if (changedCurrency === 'USD') uahBase = usdVal * currentRates.USD;
+        if (changedCurrency === 'EUR') uahBase = eurVal * currentRates.EUR;
+
+        if (!uahInput.value && !usdInput.value && !eurInput.value) {
+            uahInput.value = '';
+            usdInput.value = '';
+            eurInput.value = '';
+            return;
+        }
+
+        if (changedCurrency !== 'UAH') uahInput.value = uahBase.toFixed(2);
+        if (changedCurrency !== 'USD') usdInput.value = (uahBase / currentRates.USD).toFixed(2);
+        if (changedCurrency !== 'EUR') eurInput.value = (uahBase / currentRates.EUR).toFixed(2);
+    }
+
+    function setupEventListeners() {
+        uahInput.addEventListener('input', () => syncInputs('UAH'));
+        usdInput.addEventListener('input', () => syncInputs('USD'));
+        eurInput.addEventListener('input', () => syncInputs('EUR'));
+    }
+
+    async function fetchHistoricalData() {
+        const dates = [];
+        const usdData = [];
+        const eurData = [];
+        const requests = [];
+        
+        const today = new Date();
+
+        for (let i = 7; i >= 0; i--) {
+            const d = new Date(today);
+            d.setDate(d.getDate() - i);
+            const dateStr = d.toISOString().slice(0, 10).replace(/-/g, '');
+            const displayDate = d.toLocaleDateString('uk-UA', { day: '2-digit', month: '2-digit' });
+            
+            dates.push(displayDate);
+            
+            const req = fetch(`https://bank.gov.ua/NBUStatService/v1/statdirectory/exchange?date=${dateStr}&json`)
+                .then(res => res.json())
+                .catch(() => []);
+            requests.push(req);
+        }
+
+        const results = await Promise.all(requests);
+
+        results.forEach(dayData => {
+            const usd = dayData.find(item => item.cc === 'USD');
+            const eur = dayData.find(item => item.cc === 'EUR');
+            usdData.push(usd ? usd.rate : null);
+            eurData.push(eur ? eur.rate : null);
+        });
+
+        return { dates, usdData, eurData };
+    }
+
+    async function renderChart() {
+        const { dates, usdData, eurData } = await fetchHistoricalData();
+        const ctx = document.getElementById('ratesChart').getContext('2d');
+
+        Chart.defaults.color = '#aaa';
+        Chart.defaults.font.family = 'system-ui, -apple-system, sans-serif';
+
+        new Chart(ctx, {
+            type: 'line',
+            data: {
+                labels: dates,
+                datasets: [
+                    {
+                        label: 'USD (Долар)',
+                        data: usdData,
+                        borderColor: '#3174f0',
+                        backgroundColor: 'rgba(49, 116, 240, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.3,
+                        fill: true
+                    },
+                    {
+                        label: 'EUR (Євро)',
+                        data: eurData,
+                        borderColor: '#f5a623',
+                        backgroundColor: 'rgba(245, 166, 35, 0.1)',
+                        borderWidth: 2,
+                        tension: 0.3,
+                        fill: true
+                    }
+                ]
+            },
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+                interaction: {
+                    mode: 'index',
+                    intersect: false,
+                },
+                plugins: {
+                    legend: {
+                        position: 'top',
+                    },
+                    tooltip: {
+                        callbacks: {
+                            label: function(context) {
+                                return context.dataset.label + ': ' + context.parsed.y.toFixed(4) + ' ₴';
+                            }
+                        }
+                    }
+                },
+                scales: {
+                    y: {
+                        grid: {
+                            color: '#444'
+                        }
+                    },
+                    x: {
+                        grid: {
+                            color: '#444'
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    init();
+</script>
+
+</body>
+</html>
